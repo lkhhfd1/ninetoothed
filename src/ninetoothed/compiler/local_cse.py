@@ -59,6 +59,22 @@ def _value_key(value):
     return _canonical(value.type)
 
 
+def _remap_value(value, remap):
+    if isinstance(value, str):
+        return remap.get(value, value)
+
+    if isinstance(value, Mapping):
+        return {key: _remap_value(item, remap) for key, item in value.items()}
+
+    if isinstance(value, tuple):
+        return tuple(_remap_value(item, remap) for item in value)
+
+    if isinstance(value, list):
+        return [_remap_value(item, remap) for item in value]
+
+    return value
+
+
 class LocalCSE(Pass):
     """Remove duplicate pure scalar/expression operations inside a block."""
 
@@ -82,12 +98,14 @@ class LocalCSE(Pass):
 
             for operation in block.operations:
                 operands = tuple(remap.get(name, name) for name in operation.operands)
+                attrs = _remap_value(operation.attrs, remap)
 
                 if not _is_candidate(operation):
                     operations.append(
                         replace(
                             operation,
                             operands=operands,
+                            attrs=attrs,
                             regions=tuple(
                                 rewrite_block(region, remap)[0]
                                 for region in operation.regions
@@ -99,7 +117,7 @@ class LocalCSE(Pass):
                 key = (
                     operation.opcode,
                     operands,
-                    _canonical(operation.attrs),
+                    _canonical(attrs),
                     tuple(_value_key(result) for result in operation.results),
                 )
                 previous = table.get(key)
@@ -113,7 +131,7 @@ class LocalCSE(Pass):
                     continue
 
                 table[key] = tuple(result.name for result in operation.results)
-                operations.append(replace(operation, operands=operands))
+                operations.append(replace(operation, operands=operands, attrs=attrs))
 
             return replace(block, operations=tuple(operations)), remap
 

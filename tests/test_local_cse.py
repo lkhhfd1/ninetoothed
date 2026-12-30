@@ -207,3 +207,23 @@ def test_local_cse_reduces_emitted_assignments(app, arrangement, tensors, specs)
     base = _emitted_assignment_count(app, arrangement, tensors, cse=False)
     cse = _emitted_assignment_count(app, arrangement, tensors, cse=True)
     assert cse < base
+
+
+T1 = (
+    TensorSpec(ndim=1, shape=("m",), dtype="float32", name="x"),
+    TensorSpec(ndim=1, shape=("m",), dtype="float32", name="out"),
+)
+
+
+def shared_index_store(x, out):
+    for i in range(x.shape[0]):
+        out[2 * i] = x[i]
+        out[2 * i + 1] = x[i]
+
+
+def test_local_cse_remaps_value_references_in_attrs():
+    program = from_application(shared_index_store, T1, kind="shared_index")
+    optimized = LocalCSE().run(program, None)
+
+    ssa.verify_program(optimized)
+    assert optimized.metadata["local_cse"]["removed"] > 0

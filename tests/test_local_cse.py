@@ -1,5 +1,7 @@
 """Static checks for the opt-in block-local CSE pass (``ssa.local_cse``)."""
 
+import re
+
 import pytest
 
 import ninetoothed.language as ntl
@@ -175,3 +177,33 @@ def test_local_cse_runs_in_custom_pipeline():
     )
     result = DEFAULT_COMPILER.compile(request)
     assert result.artifact.primary_source
+
+
+def _emitted_assignment_count(app, arrangement, tensors, *, cse):
+    passes = list(default_spec("triton").passes)
+    pipeline = None
+
+    if cse:
+        pipeline = PipelineSpec(
+            passes=(passes[0], CSE, *passes[1:]),
+            mode="custom",
+            reason="test local CSE emission",
+        )
+
+    request = CompileRequest(
+        arrangement=arrangement,
+        application=app,
+        tensors=tensors,
+        backend="triton",
+        pipeline=pipeline,
+    )
+    source = DEFAULT_COMPILER.compile(request).artifact.primary_source
+
+    return len(re.findall(r"^\s+\w+\s*=", source, re.MULTILINE))
+
+
+@pytest.mark.parametrize("app,arrangement,tensors,specs", DUP_CASES)
+def test_local_cse_reduces_emitted_assignments(app, arrangement, tensors, specs):
+    base = _emitted_assignment_count(app, arrangement, tensors, cse=False)
+    cse = _emitted_assignment_count(app, arrangement, tensors, cse=True)
+    assert cse < base

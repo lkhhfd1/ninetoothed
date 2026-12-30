@@ -774,6 +774,7 @@ class ValidateTargetCapabilities(Pass):
 
 
 def create_default_registry() -> Registry:
+    from ninetoothed.compiler.local_cse import LocalCSE
     from ninetoothed.compiler.loop_invariant import LoopInvariantMotion
     from ninetoothed.compiler.row_reductions import GroupReductionRows
 
@@ -785,6 +786,11 @@ def create_default_registry() -> Registry:
     registry.register(
         LoopInvariantMotion,
         tags=("generic", "optimization", "loop"),
+        default_enabled=False,
+    )
+    registry.register(
+        LocalCSE,
+        tags=("generic", "optimization", "expression"),
         default_enabled=False,
     )
     _register_backend_passes(registry)

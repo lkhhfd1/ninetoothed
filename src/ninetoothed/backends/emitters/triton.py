@@ -704,9 +704,10 @@ class TritonTarget(EmitterTarget):
         launch_rows = ""
 
         if packed_rows:
+            grid_total = context.grid_total
             launch_rows = (
                 "    rows = max(1, min(4, 128 // block))"
-                f" if ({context.grid_total}) >= 8192 else 1\n"
+                f" if ({grid_total}) >= 2048 else 1\n"
             )
             warps_expr = "_ninetoothed_num_warps"
 
@@ -717,7 +718,7 @@ class TritonTarget(EmitterTarget):
                 )
                 warps_expr = "warps"
 
-            launch_grid = f"(triton.cdiv({context.grid_total}, rows),)"
+            launch_grid = f"(triton.cdiv({grid_total}, rows),)"
         else:
             warps_expr = "_ninetoothed_num_warps"
 

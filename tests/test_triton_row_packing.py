@@ -47,7 +47,8 @@ def test_row_packing_emits_rows_loop():
     assert "for nt_row in tl.static_range(ROWS):" in source
     assert "nt_row_index = tl.program_id(0) * ROWS + nt_row" in source
     assert "rows = max(1, min(4, 128 // block))" in source
-    assert ">= 8192 else 1" in source
+    assert ">= 2048 else 1" in source
+    assert "warps = 1 if rows > 1 and block <= 32" in source
     assert "triton.cdiv(" in source
 
 

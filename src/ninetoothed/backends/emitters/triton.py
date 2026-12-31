@@ -3,6 +3,7 @@
 import keyword
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -50,6 +51,38 @@ def _target_metadata(kernel: Kernel) -> dict[str, Any]:
     profile = dict(target.get("profile", {}))
 
     return dict(profile.get("metadata", {}))
+
+
+def _row_packing_enabled(
+    kernel: Kernel,
+    context: ModuleRenderContext,
+    reduction: Mapping[str, Any],
+    uses_grid_stride_loop: bool,
+) -> bool:
+    """Whether a one-row-per-program reduction may process several rows per program.
+
+    A row-vector reduction whose arranged tile covers a single row emits a
+    per-row body.  Processing several consecutive rows inside one program
+    (wrapped in a small constexpr loop) cuts the program count by that factor
+    and gives each program more memory-level parallelism, while the existing
+    coordinate masks still guard the tail rows.
+    """
+    if (
+        not context.vector_program
+        or uses_grid_stride_loop
+        or kernel.metadata.get("caller", "torch") != "torch"
+    ):
+        return False
+
+    if reduction.get("mode") != "row-vector":
+        return False
+
+    value_shape = tuple(str(axis) for axis in reduction.get("value_shape", ()))
+    parallel_shape = tuple(str(axis) for axis in reduction.get("parallel_shape", ()))
+
+    return (
+        len(value_shape) == 2 and len(parallel_shape) == 1 and parallel_shape[0] == "1"
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -579,6 +612,19 @@ class TritonTarget(EmitterTarget):
             if grid_limit < 1:
                 raise ValueError("Triton grid limit must be positive.")
 
+        schedule = kernel.ssa.metadata.get("schedule", {}) if kernel.ssa else {}
+        reduction = dict(schedule.get("reduction", {}))
+        has_explicit_program_grid = bool(
+            context.vector_program or context.block_program or context.scalar_program
+        )
+        uses_grid_stride_loop = grid_limit is not None and (
+            not has_explicit_program_grid
+            or schedule.get("granularity") == "layout-transfer"
+        )
+        packed_rows = _row_packing_enabled(
+            kernel, context, reduction, uses_grid_stride_loop
+        )
+
         runtime_params = set(kernel.metadata.get("runtime_shape_params", ()))
         private_meta = tuple(context.private_meta_parameters)
         params = ",\n    ".join(
@@ -590,7 +636,11 @@ class TritonTarget(EmitterTarget):
                     for axis in context.shape_params
                 ],
                 *[f"{name}: tl.constexpr" for name, _value in private_meta],
-                "BLOCK: tl.constexpr",
+                *(
+                    ("BLOCK: tl.constexpr", "ROWS: tl.constexpr")
+                    if packed_rows
+                    else ("BLOCK: tl.constexpr",)
+                ),
             )
         )
         public_launch_params = (
@@ -605,7 +655,6 @@ class TritonTarget(EmitterTarget):
             f"{name}=_ninetoothed_{name.lower()}," for name, _value in private_meta
         )
 
-        schedule = kernel.ssa.metadata.get("schedule", {}) if kernel.ssa else {}
         num_warps_value = kernel.compiler_options.get("num_warps") or schedule.get(
             "num_warps"
         )
@@ -621,13 +670,6 @@ class TritonTarget(EmitterTarget):
             num_stages_value[0]
             if isinstance(num_stages_value, tuple)
             else num_stages_value or 3
-        )
-        has_explicit_program_grid = bool(
-            context.vector_program or context.block_program or context.scalar_program
-        )
-        uses_grid_stride_loop = grid_limit is not None and (
-            not has_explicit_program_grid
-            or schedule.get("granularity") == "layout-transfer"
         )
         program_id = (
             "ninetoothed_program_id" if uses_grid_stride_loop else "tl.program_id(0)"
@@ -659,6 +701,14 @@ class TritonTarget(EmitterTarget):
         )
         launch_grid = f"({context.grid_total},)"
         launch_guard = ""
+        launch_rows = ""
+
+        if packed_rows:
+            launch_rows = (
+                "    rows = max(1, min(4, 128 // block))"
+                f" if ({context.grid_total}) >= 8192 else 1\n"
+            )
+            launch_grid = f"(triton.cdiv({context.grid_total}, rows),)"
 
         mask = (
             "True"
@@ -704,12 +754,23 @@ class TritonTarget(EmitterTarget):
             launch_grid = f"({program_count},)"
 
         if not uses_grid_stride_loop:
-            kernel_body = (
-                f"offsets = {offsets}\n"
-                f"{self.index_name} = offsets\n"
-                f"mask = {mask}\n"
-                f"{body}"
-            )
+            if packed_rows:
+                packed_body = body.replace("tl.program_id(0)", "nt_row_index")
+                kernel_body = (
+                    f"offsets = {offsets}\n"
+                    f"{self.index_name} = offsets\n"
+                    f"mask = {mask}\n"
+                    f"for nt_row in tl.static_range(ROWS):\n"
+                    f"    nt_row_index = tl.program_id(0) * ROWS + nt_row\n"
+                    f"{common.indent_block(packed_body, '    ')}"
+                )
+            else:
+                kernel_body = (
+                    f"offsets = {offsets}\n"
+                    f"{self.index_name} = offsets\n"
+                    f"mask = {mask}\n"
+                    f"{body}"
+                )
 
         result = context.outputs[0] if context.outputs else "None"
 
@@ -736,11 +797,12 @@ def {kernel.kernel_name}_kernel(
 
 def launch_{kernel.kernel_name}({launch_params}):
     block = {block}
-{launch_guard}    grid = {launch_grid}
+{launch_guard}{launch_rows}    grid = {launch_grid}
     {kernel.kernel_name}_kernel[grid](
         {kernel_args},
         {private_kernel_args}
         BLOCK=block,
+        {"ROWS=rows," if packed_rows else ""}
         num_warps=_ninetoothed_num_warps,
         num_stages=_ninetoothed_num_stages,
     )

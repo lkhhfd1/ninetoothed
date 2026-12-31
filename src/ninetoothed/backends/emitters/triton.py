@@ -713,8 +713,8 @@ class TritonTarget(EmitterTarget):
 
             if kernel.compiler_options.get("num_warps") is None:
                 launch_rows += (
-                    "    warps = 1 if rows > 1 and block <= 32"
-                    " else _ninetoothed_num_warps\n"
+                    "    warps = max(1, min(4, (rows * block) // 64))"
+                    " if rows > 1 else _ninetoothed_num_warps\n"
                 )
                 warps_expr = "warps"
 
@@ -768,13 +768,16 @@ class TritonTarget(EmitterTarget):
         if not uses_grid_stride_loop:
             if packed_rows:
                 packed_body = body.replace("tl.program_id(0)", "nt_row_index")
+                packed_body = packed_body.replace(
+                    ", axis=0)", ", axis=1, keep_dims=True)"
+                )
                 kernel_body = (
-                    f"offsets = {offsets}\n"
+                    "offsets = tl.arange(0, BLOCK)[None, :]\n"
                     f"{self.index_name} = offsets\n"
                     f"mask = {mask}\n"
-                    f"for nt_row in tl.static_range(ROWS):\n"
-                    f"    nt_row_index = tl.program_id(0) * ROWS + nt_row\n"
-                    f"{common.indent_block(packed_body, '    ')}"
+                    "nt_row_index = (tl.program_id(0) * ROWS"
+                    " + tl.arange(0, ROWS))[:, None]\n"
+                    f"{packed_body}"
                 )
             else:
                 kernel_body = (

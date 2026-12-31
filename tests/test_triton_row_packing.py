@@ -44,11 +44,15 @@ def test_row_packing_emits_rows_loop():
     source = handle._artifact.primary_source
 
     assert "ROWS: tl.constexpr" in source
-    assert "for nt_row in tl.static_range(ROWS):" in source
-    assert "nt_row_index = tl.program_id(0) * ROWS + nt_row" in source
+    assert "offsets = tl.arange(0, BLOCK)[None, :]" in source
+    assert (
+        "nt_row_index = (tl.program_id(0) * ROWS + tl.arange(0, ROWS))[:, None]"
+        in source
+    )
+    assert "axis=1, keep_dims=True" in source
     assert "rows = max(1, min(4, 128 // block))" in source
     assert ">= 2048 else 1" in source
-    assert "warps = 1 if rows > 1 and block <= 32" in source
+    assert "warps = max(1, min(4, (rows * block) // 64))" in source
     assert "triton.cdiv(" in source
 
 

@@ -708,7 +708,18 @@ class TritonTarget(EmitterTarget):
                 "    rows = max(1, min(4, 128 // block))"
                 f" if ({context.grid_total}) >= 8192 else 1\n"
             )
+            warps_expr = "_ninetoothed_num_warps"
+
+            if kernel.compiler_options.get("num_warps") is None:
+                launch_rows += (
+                    "    warps = 1 if rows > 1 and block <= 32"
+                    " else _ninetoothed_num_warps\n"
+                )
+                warps_expr = "warps"
+
             launch_grid = f"(triton.cdiv({context.grid_total}, rows),)"
+        else:
+            warps_expr = "_ninetoothed_num_warps"
 
         mask = (
             "True"
@@ -803,7 +814,7 @@ def launch_{kernel.kernel_name}({launch_params}):
         {private_kernel_args}
         BLOCK=block,
         {"ROWS=rows," if packed_rows else ""}
-        num_warps=_ninetoothed_num_warps,
+        num_warps={warps_expr},
         num_stages=_ninetoothed_num_stages,
     )
     return {result}

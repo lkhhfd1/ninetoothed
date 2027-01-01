@@ -62,10 +62,10 @@ def _row_packing_enabled(
     """Whether a one-row-per-program reduction may process several rows per program.
 
     A row-vector reduction whose arranged tile covers a single row emits a
-    per-row body.  Processing several consecutive rows inside one program
-    (wrapped in a small constexpr loop) cuts the program count by that factor
-    and gives each program more memory-level parallelism, while the existing
-    coordinate masks still guard the tail rows.
+    per-row body.  Packing several consecutive rows into one program as a 2-D
+    block (``rows[:, None]`` against ``cols[None, :]``) cuts the program count
+    and gives each program more memory-level parallelism; the existing
+    program-id-based coordinate masks still guard the tail rows.
     """
     if (
         not context.vector_program

@@ -39,7 +39,7 @@ def _compile(application, arrangement=_row_reduced_arrangement, tensors=None):
     )
 
 
-def test_row_packing_emits_rows_loop():
+def test_row_packing_emits_2d_block():
     handle = _compile(_row_sum)
     source = handle._artifact.primary_source
 

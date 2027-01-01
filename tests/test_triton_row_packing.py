@@ -57,13 +57,13 @@ def test_row_packing_emits_rows_loop():
 
 
 @pytest.mark.parametrize("device", get_available_devices())
-def test_row_packing_runtime(device):
+@pytest.mark.parametrize("width", [32, 33])
+def test_row_packing_runtime(device, width):
     sum_handle = _compile(_row_sum)
     softmax_handle = _compile(
         _row_softmax, arrangement=_row_arrangement, tensors=(Tensor(2), Tensor(2))
     )
 
-    width = 32
     rows = 20003  # Not a multiple of the packed row count: exercises the tail.
     x = torch.randn((rows, width), device=device)
 

@@ -706,8 +706,10 @@ class TritonTarget(EmitterTarget):
         if packed_rows:
             grid_total = context.grid_total
             launch_rows = (
-                "    rows = max(1, min(4, 128 // block))"
-                f" if ({grid_total}) >= 2048 else 1\n"
+                "    rows = (max(1, min(8, 256 // block))"
+                f" if ({grid_total}) >= 8192"
+                " else max(1, min(4, 128 // block))"
+                f" if ({grid_total}) >= 2048 else 1)\n"
             )
             warps_expr = "_ninetoothed_num_warps"
 

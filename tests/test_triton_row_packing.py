@@ -50,7 +50,9 @@ def test_row_packing_emits_rows_loop():
         in source
     )
     assert "axis=1, keep_dims=True" in source
-    assert "rows = max(1, min(4, 128 // block))" in source
+    assert "max(1, min(8, 256 // block))" in source
+    assert "max(1, min(4, 128 // block))" in source
+    assert ">= 8192" in source
     assert ">= 2048 else 1" in source
     assert "warps = max(1, min(4, (rows * block) // 64))" in source
     assert "triton.cdiv(" in source

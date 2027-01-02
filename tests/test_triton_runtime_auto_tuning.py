@@ -1,6 +1,7 @@
 import functools
 import gc
 import inspect
+import os
 import uuid
 import weakref
 from types import SimpleNamespace
@@ -963,6 +964,46 @@ def test_prepared_launch_rebinds_after_tensor_contract_change(
     setattr(tensor, field, value)
     assert launch(tensor) is tensor
     assert tuner.calls == expected_tuner_calls
+
+
+def test_repeated_calls_skip_the_structural_identity(monkeypatch):
+    identity_calls = 0
+    original_identity = runtime._runtime_call_identity
+
+    def identity(*args, **kwargs):
+        nonlocal identity_calls
+        caller = inspect.currentframe().f_back.f_code
+
+        if caller.co_filename.endswith(os.path.join("materializers", "triton.py")):
+            identity_calls += 1
+
+        return original_identity(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "_runtime_call_identity", identity)
+    launch, tuner, _, _ = _runtime_fixture()
+    tensor = _FakeTensor((4,))
+
+    assert launch(tensor) is tensor
+    settled = identity_calls
+
+    assert launch(tensor) is tensor
+    rebuilt = identity_calls
+
+    assert rebuilt == settled + 1
+
+    # Once the active plan matched through its structural identity, the guard
+    # check alone identifies further calls with the same layout.
+    assert launch(tensor) is tensor
+    assert launch(tensor) is tensor
+    assert identity_calls == rebuilt
+    assert tuner.calls == 1
+
+    # A call whose layout changed falls back to the structural path.
+    moved = _FakeTensor((4,))
+    moved._storage_offset = 1
+
+    assert launch(moved) is moved
+    assert identity_calls == rebuilt + 1
 
 
 def test_triton_direct_winner_validates_constexpr_and_argument_errors():

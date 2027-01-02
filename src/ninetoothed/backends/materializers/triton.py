@@ -508,6 +508,7 @@ def _tuned_runtime_launch(
 
     active_identity = None
     active = None
+    active_ready = False
     prepared_calls = {}
 
     def evict(identity, token):
@@ -554,13 +555,18 @@ def _tuned_runtime_launch(
             return None
 
     def launch(*args, **kwargs):
+        nonlocal active_ready
         active_snapshot = active
-        active_identity_snapshot = active_identity
-        identity = _runtime_call_identity(args, kwargs)
 
+        # Once the active plan matched through its structural identity, the
+        # guard check alone identifies the next call: every layout field and
+        # scalar value it compares implies the same structural identity.  Only
+        # calls that keep reusing that one plan take this shortcut; calls whose
+        # identity changed (e.g. rotating views) fall through to the general
+        # path without paying for an extra guard check.
         if (
-            active_snapshot is not None
-            and identity == active_identity_snapshot
+            active_ready
+            and active_snapshot is not None
             and active_snapshot[2].matches(
                 args,
                 kwargs,
@@ -573,6 +579,26 @@ def _tuned_runtime_launch(
                 kwargs,
             )
 
+        identity = _runtime_call_identity(args, kwargs)
+
+        if (
+            active_snapshot is not None
+            and identity == active_identity
+            and active_snapshot[2].matches(
+                args,
+                kwargs,
+                identity_verified=True,
+            )
+        ):
+            active_ready = True
+
+            return active_snapshot[1]._ninetoothed_invoke_prepared(
+                active_snapshot[2],
+                args,
+                kwargs,
+            )
+
+        active_ready = False
         cached = prepared_calls.pop(identity, None)
 
         if cached is not None and cached[2].matches(

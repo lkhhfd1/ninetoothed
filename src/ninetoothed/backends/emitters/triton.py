@@ -603,6 +603,16 @@ class TritonTarget(EmitterTarget):
         grid_limit = target_metadata.get("triton_grid_limit")
         block_size = int(target_metadata.get("triton_block_size", 256))
 
+        schedule = kernel.ssa.metadata.get("schedule", {}) if kernel.ssa else {}
+        reduction = dict(schedule.get("reduction", {}))
+
+        # Elementwise programs (no reduction schedule) issue wider vector
+        # accesses and amortize per-program overhead when the block is larger;
+        # reduction programs keep the target's default block because their
+        # packing heuristics are tuned for it.
+        if reduction.get("mode", "none") in (None, "none"):
+            block_size = max(block_size, 1024)
+
         if block_size < 1 or block_size & (block_size - 1):
             raise ValueError("Triton block size must be a positive power of two.")
 
@@ -612,8 +622,6 @@ class TritonTarget(EmitterTarget):
             if grid_limit < 1:
                 raise ValueError("Triton grid limit must be positive.")
 
-        schedule = kernel.ssa.metadata.get("schedule", {}) if kernel.ssa else {}
-        reduction = dict(schedule.get("reduction", {}))
         has_explicit_program_grid = bool(
             context.vector_program or context.block_program or context.scalar_program
         )
